@@ -51,7 +51,6 @@ $parameters['domain_uuid'] = $extension['domain_uuid'];
 $domain_name = $database->select($sql, $parameters, 'column');
 unset($parameters);
 
-$linphone_config['misc']['uuid'] = "317971da-65c4-419f-a0ca-69fe26523e2b";
 $linphone_config['misc']['transient_provisioning'] = "0";
 $linphone_config['misc']['version_check_url_root'] = "https://".$domain_name."/app/linphone";
 $linphone_config['misc']['config-uri'] = "https://".$domain_name."/app/linphone/provision/index.php?token=".$_GET['token'];
