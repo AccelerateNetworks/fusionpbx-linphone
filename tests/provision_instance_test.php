@@ -22,7 +22,7 @@ $db->execute("create table linphone_profile_devices (device_uuid text, domain_uu
 $db->execute("insert into v_extensions values ('E1','D1','101')");
 $db->execute("insert into linphone_devices values ('P1','Front desk','TOKENP','D1','E1','ua','aaaa',null,null)");
 $db->execute("insert into linphone_profile_devices values ('P1','D1','PROF1')");
-$sel = "select v_extensions.*, linphone_devices.user_agent, linphone_devices.device_uuid, linphone_devices.name as device_name, linphone_devices.upload_secret, linphone_devices.provisioning_secret, linphone_devices.instance_uuid from v_extensions, linphone_devices where linphone_devices.provisioning_secret = :token and v_extensions.domain_uuid = linphone_devices.domain_uuid and v_extensions.extension_uuid = linphone_devices.extension_uuid";
+$sel = "select v_extensions.*, linphone_devices.user_agent, linphone_devices.device_uuid, linphone_devices.name as device_name, linphone_devices.upload_secret, linphone_devices.provisioning_secret from v_extensions, linphone_devices where linphone_devices.provisioning_secret = :token and v_extensions.domain_uuid = linphone_devices.domain_uuid and v_extensions.extension_uuid = linphone_devices.extension_uuid";
 $_SERVER['HTTP_USER_AGENT'] = 'Accelerate NetworksAndroid/6.2.11 (Pixel)';
 $fail = 0;
 function check($name, $ok) { global $fail; echo ($ok ? "PASS " : "FAIL ") . $name . "\n"; if (!$ok) $fail++; }
@@ -39,5 +39,13 @@ $again = an_device_row_for_instance($db, $sel, $row, $B);
 check("second install on the shared link again reuses its row (no new row)", $again && $again['device_uuid'] === $child['device_uuid'] && $db->select("select count(*) from linphone_devices", array(), 'column') == 2);
 $own = $db->select($sel, array('token' => $child['provisioning_secret']), 'row');
 check("second install on its own link keeps it", an_device_row_for_instance($db, $sel, $own, $B) === null);
+// a server whose schema upgrade has not run yet: no instance_uuid column, so the shared row is kept
+$old = new database;
+$old->execute("create table v_extensions (extension_uuid text, domain_uuid text, extension text)");
+$old->execute("create table linphone_devices (device_uuid text, name text, provisioning_secret text, domain_uuid text, extension_uuid text, user_agent text, upload_secret text unique)");
+$old->execute("insert into v_extensions values ('E1','D1','101')");
+$old->execute("insert into linphone_devices values ('P1','Front desk','TOKENP','D1','E1','ua','aaaa')");
+$orow = $old->select($sel, array('token' => 'TOKENP'), 'row');
+check("before the schema upgrade the shared row is kept, no error", $orow && an_device_row_for_instance($old, $sel, $orow, $B) === null);
 echo $fail ? "FAILED $fail\n" : "ALL PASS\n";
 exit($fail ? 1 : 0);

@@ -12,7 +12,7 @@ $audio_codecs_disabled_mobile = array("speex", "PCMU", "PCMA", "GSM", "G729", "B
 
 $is_mobile = strpos($_SERVER['HTTP_USER_AGENT'], "AN Mobile") !== false || strpos($_SERVER['HTTP_USER_AGENT'], "Accelerate") !== false || strpos($_SERVER['HTTP_USER_AGENT'], "LinphoneiOS") !== false; // Detect AN Mobile or Accelerate user agents for slight config differences
 
-$device_select = "select v_extensions.*, linphone_devices.user_agent, linphone_devices.device_uuid, linphone_devices.name as device_name, linphone_devices.upload_secret, linphone_devices.provisioning_secret, linphone_devices.instance_uuid from v_extensions, linphone_devices where linphone_devices.provisioning_secret = :token and v_extensions.domain_uuid = linphone_devices.domain_uuid and v_extensions.extension_uuid = linphone_devices.extension_uuid";
+$device_select = "select v_extensions.*, linphone_devices.user_agent, linphone_devices.device_uuid, linphone_devices.name as device_name, linphone_devices.upload_secret, linphone_devices.provisioning_secret from v_extensions, linphone_devices where linphone_devices.provisioning_secret = :token and v_extensions.domain_uuid = linphone_devices.domain_uuid and v_extensions.extension_uuid = linphone_devices.extension_uuid";
 $parameters['token'] = $_GET['token'];
 $database = new database;
 $extension = $database->select($device_select, $parameters, 'row');
@@ -264,15 +264,26 @@ xmlwriter_end_element($xw);
 echo xmlwriter_output_memory($xw);
 
 // Returns the device row this install should use, or null to keep $extension (the row of the link it used).
+// Any failure, including a server where the schema upgrade has not added the columns yet, keeps the shared row.
 function an_device_row_for_instance($database, $device_select, $extension, $instance) {
+  try {
+    return an_device_row_for_instance_unsafe($database, $device_select, $extension, $instance);
+  } catch (Throwable $e) {
+    return null;
+  }
+}
+
+function an_device_row_for_instance_unsafe($database, $device_select, $extension, $instance) {
   $device_uuid = $extension['device_uuid'];
-  if (empty($extension['instance_uuid'])) {
+  $current = $database->select("select instance_uuid, parent_device_uuid from linphone_devices where device_uuid = :device_uuid", array('device_uuid' => $device_uuid), 'row');
+  if (!is_array($current)) return null; // columns missing (schema not upgraded) or row gone
+  if (empty($current['instance_uuid'])) {
     // first install that says who it is: claim the row (only if nobody claimed it meanwhile)
     $parameters = array('instance_uuid' => $instance, 'device_uuid' => $device_uuid);
     $database->execute("update linphone_devices set instance_uuid = :instance_uuid where device_uuid = :device_uuid and instance_uuid is null", $parameters);
     $claimed = $database->select("select instance_uuid from linphone_devices where device_uuid = :device_uuid", array('device_uuid' => $device_uuid), 'column');
     if ($claimed === $instance) return null;
-  } elseif (strtolower($extension['instance_uuid']) === $instance) {
+  } elseif (strtolower($current['instance_uuid']) === $instance) {
     return null;
   }
 
