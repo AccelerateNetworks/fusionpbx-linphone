@@ -12,16 +12,31 @@ $audio_codecs_disabled_mobile = array("speex", "PCMU", "PCMA", "GSM", "G729", "B
 
 $is_mobile = strpos($_SERVER['HTTP_USER_AGENT'], "AN Mobile") !== false || strpos($_SERVER['HTTP_USER_AGENT'], "Accelerate") !== false || strpos($_SERVER['HTTP_USER_AGENT'], "LinphoneiOS") !== false; // Detect AN Mobile or Accelerate user agents for slight config differences
 
-$sql = "select v_extensions.*, linphone_devices.user_agent, linphone_devices.device_uuid, linphone_devices.name as device_name, linphone_devices.upload_secret from v_extensions, linphone_devices where linphone_devices.provisioning_secret = :token and v_extensions.domain_uuid = linphone_devices.domain_uuid and v_extensions.extension_uuid = linphone_devices.extension_uuid";
+$device_select = "select v_extensions.*, linphone_devices.user_agent, linphone_devices.device_uuid, linphone_devices.name as device_name, linphone_devices.upload_secret, linphone_devices.provisioning_secret, linphone_devices.instance_uuid from v_extensions, linphone_devices where linphone_devices.provisioning_secret = :token and v_extensions.domain_uuid = linphone_devices.domain_uuid and v_extensions.extension_uuid = linphone_devices.extension_uuid";
 $parameters['token'] = $_GET['token'];
 $database = new database;
-$extension = $database->select($sql, $parameters, 'row');
+$extension = $database->select($device_select, $parameters, 'row');
 unset($parameters);
 
 if(!$extension) {
   http_response_code(401);
   echo "unauthorized";
   die();
+}
+
+// A provisioning link belongs to one device row, but people reuse one link on several phones, and then every
+// phone shares that row: its log upload, voicemail and file upload tokens, its name and user agent. Our apps
+// send their +sip.instance as X-AN-Instance. The first install that sends one claims the row; any other install
+// gets its own row under the same extension (same profile) and provisions with that row's link from then on.
+// Requests without the header (desktop, stock Linphone, older app builds) keep the shared row as before.
+$token = $extension['provisioning_secret'];
+$an_instance = strtolower(trim($_SERVER['HTTP_X_AN_INSTANCE'] ?? ''));
+if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $an_instance)) {
+  $own_row = an_device_row_for_instance($database, $device_select, $extension, $an_instance);
+  if ($own_row) {
+    $extension = $own_row;
+    $token = $own_row['provisioning_secret'];
+  }
 }
 
 if($extension['user_agent'] != $_SERVER['HTTP_USER_AGENT']) {
@@ -53,7 +68,7 @@ unset($parameters);
 
 $linphone_config['misc']['transient_provisioning'] = "0";
 $linphone_config['misc']['version_check_url_root'] = "https://".$domain_name."/app/linphone";
-$linphone_config['misc']['config-uri'] = "https://".$domain_name."/app/linphone/provision/index.php?token=".$_GET['token'];
+$linphone_config['misc']['config-uri'] = "https://".$domain_name."/app/linphone/provision/index.php?token=".$token;
 $linphone_config['misc']['file_transfer_server_url'] = "https://".$domain_name."/app/webtexting/upload-hook.php?token=".$extension['upload_secret'];
 
 
@@ -247,3 +262,42 @@ foreach($linphone_config as $section=>$values) {
 xmlwriter_end_element($xw);
 
 echo xmlwriter_output_memory($xw);
+
+// Returns the device row this install should use, or null to keep $extension (the row of the link it used).
+function an_device_row_for_instance($database, $device_select, $extension, $instance) {
+  $device_uuid = $extension['device_uuid'];
+  if (empty($extension['instance_uuid'])) {
+    // first install that says who it is: claim the row (only if nobody claimed it meanwhile)
+    $parameters = array('instance_uuid' => $instance, 'device_uuid' => $device_uuid);
+    $database->execute("update linphone_devices set instance_uuid = :instance_uuid where device_uuid = :device_uuid and instance_uuid is null", $parameters);
+    $claimed = $database->select("select instance_uuid from linphone_devices where device_uuid = :device_uuid", array('device_uuid' => $device_uuid), 'column');
+    if ($claimed === $instance) return null;
+  } elseif (strtolower($extension['instance_uuid']) === $instance) {
+    return null;
+  }
+
+  // another install on the same link: reuse the row it got before, or make one
+  $parameters = array('instance_uuid' => $instance, 'extension_uuid' => $extension['extension_uuid'], 'domain_uuid' => $extension['domain_uuid']);
+  $secret = $database->select("select provisioning_secret from linphone_devices where instance_uuid = :instance_uuid and extension_uuid = :extension_uuid and domain_uuid = :domain_uuid", $parameters, 'column');
+  if (empty($secret)) {
+    $new_uuid = uuid();
+    $secret = generate_password(20, 3);
+    $name = trim(($extension['device_name'] ?? '') . " (" . substr($instance, 0, 8) . ")");
+    for ($attempt = 0; $attempt < 3; $attempt++) {
+      try {
+        $database->execute("insert into linphone_devices (device_uuid, provisioning_secret, upload_secret, name, domain_uuid, extension_uuid, user_agent, instance_uuid, parent_device_uuid) values (:device_uuid, :provisioning_secret, :upload_secret, :name, :domain_uuid, :extension_uuid, :user_agent, :instance_uuid, :parent_device_uuid)", array(
+          'device_uuid' => $new_uuid, 'provisioning_secret' => $secret, 'upload_secret' => bin2hex(random_bytes(16)),
+          'name' => $name, 'domain_uuid' => $extension['domain_uuid'], 'extension_uuid' => $extension['extension_uuid'],
+          'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? '', 'instance_uuid' => $instance, 'parent_device_uuid' => $device_uuid));
+        break;
+      } catch (Throwable $e) {
+        if ($attempt == 2) return null; // keep the shared row rather than fail provisioning
+      }
+    }
+    // same profile as the row it came from
+    $database->execute("insert into linphone_profile_devices (device_uuid, domain_uuid, profile) select :new_uuid, domain_uuid, profile from linphone_profile_devices where device_uuid = :device_uuid",
+      array('new_uuid' => $new_uuid, 'device_uuid' => $device_uuid));
+  }
+  $row = $database->select($device_select, array('token' => $secret), 'row');
+  return $row ? $row : null;
+}

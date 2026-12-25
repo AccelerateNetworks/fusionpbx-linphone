@@ -98,6 +98,20 @@
 		$apps[$x]['db'][$y]['fields'][$z]['description'] = '32-char lowercase hex (16 random bytes); per-device auth for the RCS HTTP file-transfer upload endpoint. NOT NULL / UNIQUE / format CHECK constraints not declarable in the fusionpbx schema dsl; applied by the migration block at the end of this file.';
 		$z++;
 
+		$apps[$x]['db'][$y]['fields'][$z]['name']['text'] = 'instance_uuid';
+		$apps[$x]['db'][$y]['fields'][$z]['type']['pgsql'] = "text";
+		$apps[$x]['db'][$y]['fields'][$z]['type']['sqlite'] = "text";
+		$apps[$x]['db'][$y]['fields'][$z]['type']['mysql'] = "char(36)";
+		$apps[$x]['db'][$y]['fields'][$z]['description'] = '+sip.instance of the app install that uses this row (X-AN-Instance on provisioning); empty for desktop and older apps';
+		$z++;
+
+		$apps[$x]['db'][$y]['fields'][$z]['name']['text'] = 'parent_device_uuid';
+		$apps[$x]['db'][$y]['fields'][$z]['type']['pgsql'] = "uuid";
+		$apps[$x]['db'][$y]['fields'][$z]['type']['sqlite'] = "text";
+		$apps[$x]['db'][$y]['fields'][$z]['type']['mysql'] = "char(36)";
+		$apps[$x]['db'][$y]['fields'][$z]['description'] = 'the row whose provisioning link this install used before it got its own row';
+		$z++;
+
 		$y++;
 		$z=0;
 		$apps[$x]['db'][$y]['table']['name'] = "linphone_profiles";
