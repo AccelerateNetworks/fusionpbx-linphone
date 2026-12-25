@@ -38,6 +38,7 @@ if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
     $token = $own_row['provisioning_secret'];
   }
 }
+an_device_touch($database, $extension['device_uuid']);
 
 if($extension['user_agent'] != $_SERVER['HTTP_USER_AGENT']) {
   $sql = "update linphone_devices set user_agent = :user_agent where domain_uuid = :domain_uuid and device_uuid = :device_uuid";
@@ -294,21 +295,26 @@ function an_device_row_for_instance_unsafe($database, $device_select, $extension
     $new_uuid = uuid();
     $secret = generate_password(20, 3);
     $name = trim(($extension['device_name'] ?? '') . " (" . substr($instance, 0, 8) . ")");
-    for ($attempt = 0; $attempt < 3; $attempt++) {
-      try {
-        $database->execute("insert into linphone_devices (device_uuid, provisioning_secret, upload_secret, name, domain_uuid, extension_uuid, user_agent, instance_uuid, parent_device_uuid) values (:device_uuid, :provisioning_secret, :upload_secret, :name, :domain_uuid, :extension_uuid, :user_agent, :instance_uuid, :parent_device_uuid)", array(
-          'device_uuid' => $new_uuid, 'provisioning_secret' => $secret, 'upload_secret' => bin2hex(random_bytes(16)),
-          'name' => $name, 'domain_uuid' => $extension['domain_uuid'], 'extension_uuid' => $extension['extension_uuid'],
-          'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? '', 'instance_uuid' => $instance, 'parent_device_uuid' => $device_uuid));
-        break;
-      } catch (Throwable $e) {
-        if ($attempt == 2) return null; // keep the shared row rather than fail provisioning
-      }
+    $inserted = false;
+    for ($attempt = 0; $attempt < 3 && !$inserted; $attempt++) {
+      $inserted = $database->execute("insert into linphone_devices (device_uuid, provisioning_secret, upload_secret, name, domain_uuid, extension_uuid, user_agent, instance_uuid, parent_device_uuid) values (:device_uuid, :provisioning_secret, :upload_secret, :name, :domain_uuid, :extension_uuid, :user_agent, :instance_uuid, :parent_device_uuid)", array(
+        'device_uuid' => $new_uuid, 'provisioning_secret' => $secret, 'upload_secret' => bin2hex(random_bytes(16)),
+        'name' => $name, 'domain_uuid' => $extension['domain_uuid'], 'extension_uuid' => $extension['extension_uuid'],
+        'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? '', 'instance_uuid' => $instance, 'parent_device_uuid' => $device_uuid)) !== false;
     }
+    if (!$inserted) return null; // keep the shared row rather than fail provisioning
     // same profile as the row it came from
     $database->execute("insert into linphone_profile_devices (device_uuid, domain_uuid, profile) select :new_uuid, domain_uuid, profile from linphone_profile_devices where device_uuid = :device_uuid",
       array('new_uuid' => $new_uuid, 'device_uuid' => $device_uuid));
   }
   $row = $database->select($device_select, array('token' => $secret), 'row');
   return $row ? $row : null;
+}
+
+// Remembers when a row last fetched its config, so rows of uninstalled apps can be cleaned up later.
+function an_device_touch($database, $device_uuid) {
+  try {
+    $database->execute("update linphone_devices set last_fetch = now() where device_uuid = :device_uuid", array('device_uuid' => $device_uuid));
+  } catch (Throwable $e) {
+  }
 }

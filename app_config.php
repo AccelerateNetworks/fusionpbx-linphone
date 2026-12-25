@@ -112,6 +112,13 @@
 		$apps[$x]['db'][$y]['fields'][$z]['description'] = 'the row whose provisioning link this install used before it got its own row';
 		$z++;
 
+		$apps[$x]['db'][$y]['fields'][$z]['name']['text'] = 'last_fetch';
+		$apps[$x]['db'][$y]['fields'][$z]['type']['pgsql'] = "timestamptz";
+		$apps[$x]['db'][$y]['fields'][$z]['type']['sqlite'] = "text";
+		$apps[$x]['db'][$y]['fields'][$z]['type']['mysql'] = "datetime";
+		$apps[$x]['db'][$y]['fields'][$z]['description'] = 'last time this row fetched its provisioning config';
+		$z++;
+
 		$y++;
 		$z=0;
 		$apps[$x]['db'][$y]['table']['name'] = "linphone_profiles";
